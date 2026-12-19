@@ -5,6 +5,7 @@ import { validateServer } from '../config/mcp';
 import { validatePermissions } from '../config/permissions';
 import { validateProviders } from '../config/providers';
 import { gitRoot, trustAdd, trustRemove, trustStatus } from '../config/paths';
+import { applyMcpImport, contentKey, discoverMcpImports, DiscoveredServer, ImportSelection } from '../config/mcpImport';
 import {
   deleteCommand,
   KNOWN_PLUGINS,
@@ -21,6 +22,7 @@ import {
   InitLuaConfig,
   LevelSnapshot,
   McpFile,
+  McpServerConfig,
   PermissionsFile,
   ProviderDef,
 } from '../config/types';
@@ -52,6 +54,7 @@ class SettingsController {
   private snapshot?: LevelSnapshot;
   private folder?: string;
   private trustedRoot?: string;
+  private discovery?: { servers: DiscoveredServer[]; configs: Map<string, McpServerConfig> };
 
   constructor(
     private context: vscode.ExtensionContext,
@@ -175,8 +178,57 @@ class SettingsController {
         }
         break;
       }
+      case 'discoverMcpImports': {
+        await this.handleDiscoverMcpImports();
+        break;
+      }
+      case 'importMcp': {
+        const selections = Array.isArray(message.selections) ? (message.selections as ImportSelection[]) : [];
+        await this.handleImportMcp(selections);
+        break;
+      }
       default:
         break;
+    }
+  }
+
+  private async handleDiscoverMcpImports(): Promise<void> {
+    try {
+      const discovery = await discoverMcpImports(this.folder);
+      const configs = new Map<string, McpServerConfig>();
+      for (const server of discovery.servers) configs.set(server.id, server.config);
+      this.discovery = { servers: discovery.servers, configs };
+      this.post({
+        type: 'mcpImports',
+        defaultLevel: this.level,
+        hasWorkspace: Boolean(this.folder),
+        notes: discovery.notes,
+        existing: discovery.existing,
+        servers: discovery.servers.map(server => ({
+          id: server.id,
+          name: server.name,
+          source: server.source,
+          preview: server.preview,
+          key: contentKey(server.config),
+        })),
+      });
+    } catch (error) {
+      this.post({ type: 'error', message: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
+  private async handleImportMcp(selections: ImportSelection[]): Promise<void> {
+    if (!this.discovery) {
+      this.post({ type: 'error', message: 'Import discovery is stale. Click Import… again.' });
+      return;
+    }
+    try {
+      const outcome = await applyMcpImport(this.folder, this.discovery.configs, selections);
+      this.discovery = undefined;
+      await this.postState();
+      this.post({ type: 'mcpImported', added: outcome.added, skipped: outcome.skipped, notes: outcome.notes });
+    } catch (error) {
+      this.post({ type: 'error', message: error instanceof Error ? error.message : String(error) });
     }
   }
 

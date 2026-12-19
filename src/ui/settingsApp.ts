@@ -145,6 +145,27 @@ style.textContent = `
   .model-row input[type="number"] { width: 90px; }
   .model-row select { width: auto; }
   .grow { flex: 1; }
+  .mcp-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+  .import-overlay { position: fixed; inset: 0; background: color-mix(in srgb, #000 45%, transparent); display: flex; align-items: center; justify-content: center; z-index: 50; }
+  .import-dialog { background: var(--vscode-editor-background); border: 1px solid var(--vscode-widget-border, #444); border-radius: 6px; padding: 16px 20px; width: min(880px, 95vw); max-height: 86vh; overflow-y: auto; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45); }
+  .import-row { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(160px, 1.3fr) 122px 142px; gap: 10px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--vscode-widget-border, #333); }
+  .import-row.import-col-head { border-bottom-color: var(--vscode-widget-border, #555); padding-bottom: 6px; }
+  .import-src { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .import-badge { align-self: flex-start; font-size: 0.78em; padding: 1px 7px; border-radius: 9px; background: var(--vscode-badge-background, #4d4d4d); color: var(--vscode-badge-foreground, #fff); }
+  .import-preview { font-family: var(--vscode-editor-font-family, monospace); font-size: 0.82em; color: var(--vscode-descriptionForeground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .import-name-input { font-family: var(--vscode-editor-font-family, monospace); }
+  .import-target { display: flex; align-items: center; gap: 6px; }
+  .import-target input[type="checkbox"] { width: auto; margin: 0; flex: none; }
+  .import-status-badge { font-size: 0.78em; padding: 1px 6px; border-radius: 9px; white-space: nowrap; border: 1px solid transparent; }
+  .import-status-badge.imported { color: var(--vscode-charts-green, #3fb950); border-color: var(--vscode-charts-green, #3fb950); }
+  .import-status-badge.name-taken { color: var(--vscode-editor-warning-foreground, #d29922); border-color: var(--vscode-editor-warning-foreground, #d29922); }
+  .import-status-badge.new { color: var(--vscode-descriptionForeground); border-color: var(--vscode-widget-border, #555); }
+  .import-footer { display: flex; align-items: center; gap: 8px; padding-top: 12px; margin-top: 10px; border-top: 1px solid var(--vscode-widget-border, #444); flex-wrap: wrap; }
+  .import-status { font-size: 0.9em; }
+  .import-status.ok { color: var(--vscode-charts-green, #3fb950); }
+  .import-status.error { color: var(--vscode-errorForeground, #f14c4c); white-space: pre-wrap; }
+  .import-notes { margin: 6px 0; display: flex; flex-direction: column; gap: 2px; }
+  @media (max-width: 700px) { .import-row { grid-template-columns: 1fr 1fr; } }
 `;
 
 const SECTIONS: Array<[string, string]> = [
@@ -179,6 +200,33 @@ let state: SettingsState | null = null;
 let draft: Draft | null = null;
 let activeSection = 'mcp';
 let status: { kind: string; message: string; ok: boolean } | null = null;
+
+interface ImportRow {
+  id: string;
+  name: string;
+  source: string;
+  preview: string;
+  key: string;
+  toUser: boolean;
+  toProject: boolean;
+}
+interface ImportExisting {
+  name: string;
+  key: string;
+}
+let importRows: ImportRow[] | null = null;
+let importExisting: { user: ImportExisting[]; project: ImportExisting[] } = { user: [], project: [] };
+let importNotes: string[] = [];
+let importHasWorkspace = true;
+
+type ImportStatus = 'imported' | 'name-taken' | 'new';
+
+function importStatusOf(row: ImportRow, level: 'user' | 'project'): ImportStatus {
+  const list = level === 'user' ? importExisting.user : importExisting.project;
+  if (row.key && list.some(e => e.key === row.key)) return 'imported';
+  if (list.some(e => e.name === row.name)) return 'name-taken';
+  return 'new';
+}
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
@@ -424,6 +472,13 @@ function check(checked: boolean, onChange: (value: boolean) => void, label?: str
   return h('label', { class: 'check' }, box, ` ${label}`);
 }
 
+function checkboxInput(checked: boolean, onChange: (value: boolean) => void): HTMLInputElement {
+  const box = h('input', { type: 'checkbox' }) as HTMLInputElement;
+  box.checked = checked;
+  box.addEventListener('change', () => onChange(box.checked));
+  return box;
+}
+
 function sel(options: Array<[string, string]>, value: string, onChange: (value: string) => void): HTMLSelectElement {
   const el = h('select') as HTMLSelectElement;
   for (const [v, label] of options) {
@@ -476,6 +531,7 @@ function renderApp(): void {
     return;
   }
   root.append(renderHeader(), renderBody());
+  if (importRows) root.append(renderImportModal());
 }
 
 function renderHeader(): HTMLElement {
@@ -566,8 +622,19 @@ function post(message: Record<string, unknown>): void {
 }
 
 function renderMcp(d: Draft): HTMLElement {
-  const container = h('div', { class: 'section' }, sectionHeader('MCP Servers', 'Configured in mcp.toml. Stdio servers use command; HTTP servers use url.'));
+  const container = h('div', { class: 'section' });
   container.append(
+    h(
+      'div',
+      { class: 'section-header mcp-header' },
+      h(
+        'div',
+        { class: 'grow' },
+        h('h2', { text: 'MCP Servers' }),
+        h('p', { class: 'hint', text: 'Configured in mcp.toml. Stdio servers use command; HTTP servers use url.' }),
+      ),
+      button('Import…', () => post({ type: 'discoverMcpImports' }), { class: 'btn secondary' }),
+    ),
     field(
       'defer_tools',
       numInput(d.mcp.deferToolsText.trim() ? Number(d.mcp.deferToolsText) : undefined, v => {
@@ -1319,10 +1386,162 @@ function renderCommands(d: Draft): HTMLElement {
 }
 
 function renderStatus(): void {
+  const msg = status?.message ?? '';
+  const cls = status ? (status.ok ? 'ok' : 'error') : '';
   const el = document.getElementById('section-status');
-  if (!el) return;
-  el.textContent = status?.message ?? '';
-  el.className = status ? (status.ok ? 'ok' : 'error') : '';
+  if (el) {
+    el.textContent = msg;
+    el.className = cls;
+  }
+  const importEl = document.getElementById('import-status');
+  if (importEl) {
+    importEl.textContent = msg;
+    importEl.className = `import-status grow${cls ? ` ${cls}` : ''}`;
+  }
+}
+
+function renderImportModal(): HTMLElement {
+  const rows = importRows ?? [];
+  const userBoxes: HTMLInputElement[] = [];
+  const projectBoxes: HTMLInputElement[] = [];
+
+  const refreshStatus = (row: ImportRow, userBadge: HTMLElement, projectBadge: HTMLElement): void => {
+    const pairs: Array<[ImportStatus, HTMLElement]> = [
+      [importStatusOf(row, 'user'), userBadge],
+      [importStatusOf(row, 'project'), projectBadge],
+    ];
+    for (const [st, badge] of pairs) {
+      badge.textContent = st === 'imported' ? 'already imported' : st === 'name-taken' ? 'name exists' : 'new';
+      badge.className = `import-status-badge ${st}`;
+    }
+  };
+
+  const importBtn = button('Import', () => {
+    const selections = rows
+      .filter(r => r.toUser || r.toProject)
+      .map(r => ({ id: r.id, name: r.name, toUser: r.toUser, toProject: r.toProject && importHasWorkspace }));
+    if (!selections.length) {
+      status = { kind: '', message: 'Nothing selected.', ok: false };
+      renderStatus();
+      return;
+    }
+    post({ type: 'importMcp', selections });
+  }, { class: 'btn' });
+
+  const updateCount = (): void => {
+    const n = rows.filter(r => r.toUser || r.toProject).length;
+    importBtn.textContent = n ? `Import (${n})` : 'Import';
+  };
+
+  const dialog = h('div', { class: 'import-dialog' });
+  dialog.append(
+    h(
+      'div',
+      {},
+      h('h2', { text: 'Import MCP servers' }),
+      h('p', {
+        class: 'hint',
+        text: 'Discovered from Claude, Cursor, Codex, Antigravity and .agents configs. Tick where each server should land; the status shows whether an equivalent server already exists there.',
+      }),
+    ),
+  );
+  if (importNotes.length) {
+    dialog.append(h('div', { class: 'import-notes' }, ...importNotes.map(n => h('div', { class: 'hint', text: n }))));
+  }
+
+  dialog.append(
+    h(
+      'div',
+      { class: 'import-row import-col-head' },
+      h('div', {}, h('strong', { text: 'Server' })),
+      h('div', {}, h('strong', { text: 'Source' })),
+      h('div', { class: 'import-target' }, h('strong', { text: 'User' })),
+      h('div', { class: 'import-target' }, h('strong', { text: 'Project' })),
+    ),
+  );
+
+  if (!rows.length) {
+    dialog.append(h('p', { class: 'hint', text: 'No importable MCP servers were found in any known source.' }));
+  }
+
+  for (const row of rows) {
+    const userBadge = h('span', {});
+    const projectBadge = h('span', {});
+    refreshStatus(row, userBadge, projectBadge);
+
+    const nameInput = input(row.name, v => {
+      row.name = v;
+      refreshStatus(row, userBadge, projectBadge);
+    }, { class: 'import-name-input' });
+
+    const userBox = checkboxInput(row.toUser, v => {
+      row.toUser = v;
+      updateCount();
+    });
+    const projectBox = checkboxInput(row.toProject, v => {
+      row.toProject = v;
+      updateCount();
+    });
+    if (!importHasWorkspace) projectBox.disabled = true;
+    userBoxes.push(userBox);
+    projectBoxes.push(projectBox);
+
+    dialog.append(
+      h(
+        'div',
+        { class: 'import-row' },
+        nameInput,
+        h(
+          'div',
+          { class: 'import-src' },
+          h('span', { class: 'import-badge', text: row.source }),
+          h('span', { class: 'import-preview', text: row.preview, title: row.preview }),
+        ),
+        h('div', { class: 'import-target' }, userBox, userBadge),
+        h('div', { class: 'import-target' }, projectBox, projectBadge),
+      ),
+    );
+  }
+
+  const selectAllNew = (): void => {
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      const su = importStatusOf(row, 'user') === 'new';
+      const sp = importStatusOf(row, 'project') === 'new' && importHasWorkspace;
+      row.toUser = su;
+      row.toProject = sp;
+      userBoxes[i].checked = su;
+      projectBoxes[i].checked = sp;
+    }
+    updateCount();
+  };
+  const clearAll = (): void => {
+    for (let i = 0; i < rows.length; i++) {
+      rows[i].toUser = false;
+      rows[i].toProject = false;
+      userBoxes[i].checked = false;
+      projectBoxes[i].checked = false;
+    }
+    updateCount();
+  };
+
+  dialog.append(
+    h(
+      'div',
+      { class: 'import-footer' },
+      h('div', { id: 'import-status', class: 'import-status grow' }, status?.message ?? ''),
+      button('Select all new', selectAllNew, { class: 'btn secondary' }),
+      button('Clear', clearAll, { class: 'btn secondary' }),
+      button('Cancel', () => {
+        importRows = null;
+        renderApp();
+      }, { class: 'btn secondary' }),
+      importBtn,
+    ),
+  );
+  updateCount();
+
+  return h('div', { class: 'import-overlay' }, dialog);
 }
 
 window.addEventListener('message', (event: MessageEvent) => {
@@ -1342,6 +1561,42 @@ window.addEventListener('message', (event: MessageEvent) => {
   } else if (message.type === 'error') {
     status = { kind: '', message: String(message.message), ok: false };
     renderStatus();
+  } else if (message.type === 'mcpImports') {
+    importHasWorkspace = Boolean(message.hasWorkspace);
+    importNotes = Array.isArray(message.notes) ? (message.notes as string[]) : [];
+    const existing = message.existing as { user: ImportExisting[]; project: ImportExisting[] } | undefined;
+    importExisting = existing ?? { user: [], project: [] };
+    const servers = Array.isArray(message.servers)
+      ? (message.servers as Array<{ id: string; name: string; source: string; preview: string; key: string }>)
+      : [];
+    importRows = servers.map(s => {
+      const row: ImportRow = {
+        id: s.id,
+        name: s.name,
+        source: s.source,
+        preview: s.preview,
+        key: s.key,
+        toUser: false,
+        toProject: false,
+      };
+      // Pre-tick only the columns where the server would land as new.
+      row.toUser = importStatusOf(row, 'user') === 'new';
+      row.toProject = importHasWorkspace && importStatusOf(row, 'project') === 'new';
+      return row;
+    });
+    renderApp();
+  } else if (message.type === 'mcpImported') {
+    importRows = null;
+    const added = Array.isArray(message.added) ? (message.added as string[]) : [];
+    const skipped = Array.isArray(message.skipped) ? (message.skipped as string[]) : [];
+    const notes = Array.isArray(message.notes) ? (message.notes as string[]) : [];
+    const parts: string[] = [];
+    if (added.length) parts.push(`Imported ${added.length === 1 ? 'server' : `${added.length} servers`}: ${added.join(', ')}.`);
+    if (skipped.length) parts.push(`Skipped (name already exists): ${skipped.join(', ')}.`);
+    if (!parts.length) parts.push('Nothing imported.');
+    if (notes.length) parts.push(...notes);
+    status = { kind: '', message: parts.join(' '), ok: added.length > 0 };
+    renderApp();
   }
 });
 
