@@ -496,7 +496,14 @@ function numInput(value: number | undefined, onChange: (value: number | undefine
   if (value !== undefined) el.value = String(value);
   el.addEventListener('input', () => {
     const text = el.value.trim();
-    onChange(text ? Number(text) : undefined);
+    let num = text ? Number(text) : undefined;
+    // Clamp typed values to the min attribute (e.g. defer_tools must not go negative).
+    const min = attrs.min !== undefined ? Number(attrs.min) : undefined;
+    if (num !== undefined && min !== undefined && !Number.isNaN(min) && num < min) {
+      num = min;
+      el.value = String(min);
+    }
+    onChange(num);
   });
   return el;
 }
@@ -638,10 +645,14 @@ function renderMcp(d: Draft): HTMLElement {
     ),
     field(
       'defer_tools',
-      numInput(d.mcp.deferToolsText.trim() ? Number(d.mcp.deferToolsText) : undefined, v => {
-        d.mcp.deferToolsText = v === undefined ? '' : String(v);
-      }),
-      'Number of tools to defer before loading full definitions.',
+      numInput(
+        d.mcp.deferToolsText.trim() ? Number(d.mcp.deferToolsText) : undefined,
+        v => {
+          d.mcp.deferToolsText = v === undefined ? '' : String(v);
+        },
+        { min: '0' },
+      ),
+      'Number of tools to defer before loading full definitions (0 or more).',
     ),
   );
   for (const server of d.mcp.servers) {
@@ -1600,6 +1611,25 @@ window.addEventListener('message', (event: MessageEvent) => {
     renderApp();
   } else if (message.type === 'mcpImported') {
     importRows = null;
+    // Imports were written straight to mcp.toml. Fold the servers that landed at the level
+    // currently being viewed into the draft so they show in the list — and so a later Save
+    // cannot overwrite the import with a stale draft.
+    if (draft && state) {
+      const addedServers = Array.isArray(message.addedServers)
+        ? (message.addedServers as Array<{ name: string; level: 'user' | 'project'; config: McpServerConfig }>)
+        : [];
+      const known = new Set(draft.mcp.servers.map(s => s.name));
+      for (const entry of addedServers) {
+        if (entry.level !== state.level || known.has(entry.name)) continue;
+        known.add(entry.name);
+        draft.mcp.servers.push({
+          ...clone(entry.config),
+          commandText: (entry.config.command ?? []).join('\n'),
+          envText: pairsToText(entry.config.environment),
+          headerText: pairsToText(entry.config.headers),
+        });
+      }
+    }
     const added = Array.isArray(message.added) ? (message.added as string[]) : [];
     const skipped = Array.isArray(message.skipped) ? (message.skipped as string[]) : [];
     const notes = Array.isArray(message.notes) ? (message.notes as string[]) : [];

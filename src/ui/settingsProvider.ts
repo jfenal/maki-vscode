@@ -225,8 +225,17 @@ class SettingsController {
     try {
       const outcome = await applyMcpImport(this.folder, this.discovery.configs, selections);
       this.discovery = undefined;
-      await this.postState();
-      this.post({ type: 'mcpImported', added: outcome.added, skipped: outcome.skipped, notes: outcome.notes });
+      // Imports are written straight to mcp.toml; re-read the snapshot so the state posted
+      // below reflects them. Posting the cached snapshot would leave the webview showing a
+      // stale server list — and a later Save would then overwrite the import with it.
+      await this.setLevel(this.level);
+      this.post({
+        type: 'mcpImported',
+        added: outcome.added,
+        skipped: outcome.skipped,
+        notes: outcome.notes,
+        addedServers: outcome.addedServers,
+      });
     } catch (error) {
       this.post({ type: 'error', message: error instanceof Error ? error.message : String(error) });
     }

@@ -25,10 +25,31 @@ export interface McpImportDiscovery {
   notes: string[];
 }
 
+/** True when a command element invokes the `mcp-remote` stdio-to-HTTP proxy (bare, versioned, or pathed). */
+function isMcpRemote(arg: string): boolean {
+  return arg.split(/[@/\\]/).some(part => part === 'mcp-remote');
+}
+
+/**
+ * The effective remote endpoint of a server. `mcp-remote <url>` wrappers are normalised to the
+ * bare URL so that a stdio-proxy entry and a direct URL entry for the same service compare equal.
+ */
+function endpointOf(config: McpServerConfig): string | undefined {
+  if (config.url) return config.url;
+  if (config.command && config.command.length) {
+    if (config.command.some(isMcpRemote)) {
+      const urlArg = config.command.find(arg => /^https?:\/\//.test(arg));
+      if (urlArg) return urlArg;
+    }
+  }
+  return undefined;
+}
+
 /** Stable content fingerprint used to decide whether two servers are "the same" server. */
 export function contentKey(config: McpServerConfig): string {
+  const endpoint = endpointOf(config);
+  if (endpoint) return `url:${endpoint}`;
   if (config.command && config.command.length) return `cmd:${config.command.join(' ')}`;
-  if (config.url) return `url:${config.url}`;
   return '';
 }
 
@@ -39,8 +60,15 @@ export interface ImportSelection {
   toProject: boolean;
 }
 
+export interface ImportedServer {
+  name: string;
+  level: 'user' | 'project';
+  config: McpServerConfig;
+}
+
 export interface ImportOutcome {
   added: string[];
+  addedServers: ImportedServer[];
   skipped: string[];
   notes: string[];
 }
@@ -226,6 +254,31 @@ function dedupeByName(servers: DiscoveredServer[]): DiscoveredServer[] {
   return [...byName.values()];
 }
 
+/**
+ * Merge servers that point at the same endpoint even when different tools registered them under
+ * different names (e.g. `dataverse-mcp` with a url vs `dataverse` launched via `mcp-remote <url>`).
+ * The first occurrence keeps its name and config; later occurrences only contribute their source chips.
+ */
+function dedupeByEndpoint(servers: DiscoveredServer[]): DiscoveredServer[] {
+  const out: DiscoveredServer[] = [];
+  const indexByKey = new Map<string, number>();
+  for (const server of servers) {
+    const key = contentKey(server.config);
+    if (!key) {
+      out.push(server);
+      continue;
+    }
+    const index = indexByKey.get(key);
+    if (index === undefined) {
+      indexByKey.set(key, out.length);
+      out.push(server);
+    } else {
+      out[index].sources.push(...server.sources);
+    }
+  }
+  return out;
+}
+
 /** Scan every known MCP source and report candidates plus existing names per level. */
 export async function discoverMcpImports(folder: string | undefined): Promise<McpImportDiscovery> {
   const notes: string[] = [];
@@ -250,7 +303,7 @@ export async function discoverMcpImports(folder: string | undefined): Promise<Mc
     ? (await readMcpFile(await projectConfigDir(folder))).file.servers.map(s => ({ name: s.name, key: contentKey(s) }))
     : [];
 
-  return { servers: dedupeByName(servers), existing: { user: userExisting, project: projectExisting }, notes };
+  return { servers: dedupeByEndpoint(dedupeByName(servers)), existing: { user: userExisting, project: projectExisting }, notes };
 }
 
 /** Merge selected servers into the chosen level(s), skipping name collisions. */
@@ -259,7 +312,7 @@ export async function applyMcpImport(
   configs: Map<string, McpServerConfig>,
   selections: ImportSelection[],
 ): Promise<ImportOutcome> {
-  const outcome: ImportOutcome = { added: [], skipped: [], notes: [] };
+  const outcome: ImportOutcome = { added: [], addedServers: [], skipped: [], notes: [] };
   const byLevel: Record<'user' | 'project', Array<{ name: string; config: McpServerConfig }>> = {
     user: [],
     project: [],
@@ -300,6 +353,7 @@ export async function applyMcpImport(
       file.servers.push(entry.config);
       taken.add(entry.name);
       outcome.added.push(`${entry.name} → ${level}`);
+      outcome.addedServers.push({ name: entry.name, level, config: entry.config });
     }
     if (file.servers.length) {
       await writeMcpFile(dir, file);
