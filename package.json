@@ -1,0 +1,143 @@
+{
+  "name": "maki-vscode",
+  "displayName": "Maki",
+  "description": "Run parallel Maki agent sessions across git worktrees",
+  "version": "0.1.0",
+  "publisher": "jfenal",
+  "engines": {
+    "vscode": "^1.106.0"
+  },
+  "enabledApiProposals": [
+    "contribSourceControlInputBoxMenu"
+  ],
+  "categories": [
+    "AI",
+    "Chat",
+    "Other"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "maki.newSession",
+        "title": "New Session",
+        "category": "Maki",
+        "icon": "$(add)"
+      },
+      {
+        "command": "maki.newWorktreeSession",
+        "title": "New Worktree Session",
+        "category": "Maki",
+        "icon": "$(git-branch)"
+      },
+      {
+        "command": "maki.generateCommitMessage",
+        "title": "Generate Commit Message",
+        "category": "Maki",
+        "icon": "$(sparkle)"
+      },
+      {
+        "command": "maki.openSidebar",
+        "title": "Open Sidebar",
+        "category": "Maki"
+      },
+      {
+        "command": "maki.manageSessions",
+        "title": "Manage Sessions",
+        "category": "Maki"
+      },
+      {
+        "command": "maki.openSettings",
+        "title": "Open Settings",
+        "category": "Maki",
+        "icon": "$(settings-gear)"
+      },
+      {
+        "command": "maki.openUserSettings",
+        "title": "Open User Settings",
+        "category": "Maki"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "maki.newSession",
+          "when": "view == maki.sidebar",
+          "group": "navigation@1"
+        },
+        {
+          "command": "maki.newWorktreeSession",
+          "when": "view == maki.sidebar",
+          "group": "navigation@2"
+        },
+        {
+          "command": "maki.generateCommitMessage",
+          "when": "scmProvider == git",
+          "group": "navigation@3"
+        },
+        {
+          "command": "maki.openSettings",
+          "when": "view == maki.sidebar",
+          "group": "navigation@4"
+        }
+      ],
+      "scm/inputBox": [
+        {
+          "command": "maki.generateCommitMessage",
+          "when": "scmProvider == git"
+        }
+      ]
+    },
+    "viewsContainers": {
+      "secondarySidebar": [
+        {
+          "id": "maki",
+          "title": "Maki",
+          "icon": "resources/maki.svg"
+        }
+      ]
+    },
+    "views": {
+      "maki": [
+        {
+          "type": "webview",
+          "id": "maki.sidebar",
+          "name": "Sessions",
+          "icon": "resources/maki.svg",
+          "contextualTitle": "Maki Sessions"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Maki",
+      "properties": {
+        "maki.binary": {
+          "type": "string",
+          "default": "maki",
+          "description": "Path to the maki executable."
+        },
+        "maki.yolo": {
+          "type": "boolean",
+          "default": false,
+          "description": "Run agent sessions with --yolo (skip all permission prompts)."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run build",
+    "compile": "tsc -p ./",
+    "bundle": "esbuild src/ui/app.ts src/ui/settingsApp.ts --outdir=dist/webview --format=iife --platform=browser --target=es2020",
+    "build": "npm run compile && npm run bundle",
+    "watch": "tsc -watch -p ./"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.106.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.0"
+  },
+  "dependencies": {
+    "@iarna/toml": "^2.2.5"
+  }
+}
