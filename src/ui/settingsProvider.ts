@@ -207,7 +207,7 @@ class SettingsController {
         servers: discovery.servers.map(server => ({
           id: server.id,
           name: server.name,
-          source: server.source,
+          sources: server.sources,
           preview: server.preview,
           key: contentKey(server.config),
         })),

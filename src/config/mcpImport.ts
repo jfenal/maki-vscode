@@ -9,7 +9,7 @@ import { McpServerConfig } from './types';
 export interface DiscoveredServer {
   id: string;
   name: string;
-  source: string;
+  sources: string[];
   preview: string;
   config: McpServerConfig;
 }
@@ -131,7 +131,7 @@ function extractFromMap(
     servers.push({
       id: `${source}::${name}`,
       name,
-      source,
+      sources: [source],
       preview: config.command ? config.command.join(' ') : (config.url ?? ''),
       config,
     });
@@ -215,6 +215,17 @@ async function scanAgentsDir(dir: string, source: string, servers: DiscoveredSer
   }
 }
 
+/** Merge servers that share a name across sources; the first scanned config wins. */
+function dedupeByName(servers: DiscoveredServer[]): DiscoveredServer[] {
+  const byName = new Map<string, DiscoveredServer>();
+  for (const server of servers) {
+    const existing = byName.get(server.name);
+    if (existing) existing.sources.push(...server.sources);
+    else byName.set(server.name, server);
+  }
+  return [...byName.values()];
+}
+
 /** Scan every known MCP source and report candidates plus existing names per level. */
 export async function discoverMcpImports(folder: string | undefined): Promise<McpImportDiscovery> {
   const notes: string[] = [];
@@ -239,7 +250,7 @@ export async function discoverMcpImports(folder: string | undefined): Promise<Mc
     ? (await readMcpFile(await projectConfigDir(folder))).file.servers.map(s => ({ name: s.name, key: contentKey(s) }))
     : [];
 
-  return { servers, existing: { user: userExisting, project: projectExisting }, notes };
+  return { servers: dedupeByName(servers), existing: { user: userExisting, project: projectExisting }, notes };
 }
 
 /** Merge selected servers into the chosen level(s), skipping name collisions. */

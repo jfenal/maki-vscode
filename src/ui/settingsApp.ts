@@ -151,6 +151,7 @@ style.textContent = `
   .import-row { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(160px, 1.3fr) 122px 142px; gap: 10px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--vscode-widget-border, #333); }
   .import-row.import-col-head { border-bottom-color: var(--vscode-widget-border, #555); padding-bottom: 6px; }
   .import-src { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .import-badges { display: flex; flex-wrap: wrap; gap: 4px; }
   .import-badge { align-self: flex-start; font-size: 0.78em; padding: 1px 7px; border-radius: 9px; background: var(--vscode-badge-background, #4d4d4d); color: var(--vscode-badge-foreground, #fff); }
   .import-preview { font-family: var(--vscode-editor-font-family, monospace); font-size: 0.82em; color: var(--vscode-descriptionForeground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .import-name-input { font-family: var(--vscode-editor-font-family, monospace); }
@@ -204,7 +205,7 @@ let status: { kind: string; message: string; ok: boolean } | null = null;
 interface ImportRow {
   id: string;
   name: string;
-  source: string;
+  sources: string[];
   preview: string;
   key: string;
   toUser: boolean;
@@ -1428,9 +1429,27 @@ function renderImportModal(): HTMLElement {
     post({ type: 'importMcp', selections });
   }, { class: 'btn' });
 
+  const userHeaderBox = checkboxInput(false, v => {
+    for (let i = 0; i < rows.length; i++) {
+      rows[i].toUser = v;
+      userBoxes[i].checked = v;
+    }
+    updateCount();
+  });
+  const projectHeaderBox = checkboxInput(false, v => {
+    for (let i = 0; i < rows.length; i++) {
+      rows[i].toProject = v && importHasWorkspace;
+      projectBoxes[i].checked = v && importHasWorkspace;
+    }
+    updateCount();
+  });
+  if (!importHasWorkspace) projectHeaderBox.disabled = true;
+
   const updateCount = (): void => {
     const n = rows.filter(r => r.toUser || r.toProject).length;
     importBtn.textContent = n ? `Import (${n})` : 'Import';
+    userHeaderBox.checked = rows.length > 0 && rows.every(r => r.toUser);
+    projectHeaderBox.checked = importHasWorkspace && rows.length > 0 && rows.every(r => r.toProject);
   };
 
   const dialog = h('div', { class: 'import-dialog' });
@@ -1441,7 +1460,7 @@ function renderImportModal(): HTMLElement {
       h('h2', { text: 'Import MCP servers' }),
       h('p', {
         class: 'hint',
-        text: 'Discovered from Claude, Cursor, Codex, Antigravity and .agents configs. Tick where each server should land; the status shows whether an equivalent server already exists there.',
+        text: 'Discovered from Claude, Cursor, Codex, Antigravity and .agents configs. Tick where each server should land (or use the User/Project headers to select a whole column); the status shows whether an equivalent server already exists there.',
       }),
     ),
   );
@@ -1455,8 +1474,8 @@ function renderImportModal(): HTMLElement {
       { class: 'import-row import-col-head' },
       h('div', {}, h('strong', { text: 'Server' })),
       h('div', {}, h('strong', { text: 'Source' })),
-      h('div', { class: 'import-target' }, h('strong', { text: 'User' })),
-      h('div', { class: 'import-target' }, h('strong', { text: 'Project' })),
+      h('div', { class: 'import-target' }, userHeaderBox, h('strong', { text: 'User' })),
+      h('div', { class: 'import-target' }, projectHeaderBox, h('strong', { text: 'Project' })),
     ),
   );
 
@@ -1494,7 +1513,7 @@ function renderImportModal(): HTMLElement {
         h(
           'div',
           { class: 'import-src' },
-          h('span', { class: 'import-badge', text: row.source }),
+          h('div', { class: 'import-badges' }, ...row.sources.map(src => h('span', { class: 'import-badge', text: src }))),
           h('span', { class: 'import-preview', text: row.preview, title: row.preview }),
         ),
         h('div', { class: 'import-target' }, userBox, userBadge),
@@ -1567,23 +1586,17 @@ window.addEventListener('message', (event: MessageEvent) => {
     const existing = message.existing as { user: ImportExisting[]; project: ImportExisting[] } | undefined;
     importExisting = existing ?? { user: [], project: [] };
     const servers = Array.isArray(message.servers)
-      ? (message.servers as Array<{ id: string; name: string; source: string; preview: string; key: string }>)
+      ? (message.servers as Array<{ id: string; name: string; sources: string[]; preview: string; key: string }>)
       : [];
-    importRows = servers.map(s => {
-      const row: ImportRow = {
-        id: s.id,
-        name: s.name,
-        source: s.source,
-        preview: s.preview,
-        key: s.key,
-        toUser: false,
-        toProject: false,
-      };
-      // Pre-tick only the columns where the server would land as new.
-      row.toUser = importStatusOf(row, 'user') === 'new';
-      row.toProject = importHasWorkspace && importStatusOf(row, 'project') === 'new';
-      return row;
-    });
+    importRows = servers.map(s => ({
+      id: s.id,
+      name: s.name,
+      sources: s.sources,
+      preview: s.preview,
+      key: s.key,
+      toUser: false,
+      toProject: false,
+    }));
     renderApp();
   } else if (message.type === 'mcpImported') {
     importRows = null;
