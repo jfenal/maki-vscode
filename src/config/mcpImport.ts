@@ -2,7 +2,7 @@ import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 import * as Toml from '@iarna/toml';
-import { readMcpFile, writeMcpFile } from './mcp';
+import { readMcpFile, validateServerName, writeMcpFile } from './mcp';
 import { projectConfigDir, userConfigDir } from './paths';
 import { McpServerConfig } from './types';
 
@@ -325,6 +325,12 @@ export async function applyMcpImport(
       continue;
     }
     const name = selection.name.trim() || base.name;
+    // maki rejects servers whose names are not ASCII alphanumeric + dashes (1-64 chars) at
+    // load time, so never write an invalid name into mcp.toml.
+    if (validateServerName(name) !== undefined) {
+      outcome.skipped.push(`${name} (invalid name: 1-64 chars of letters, digits, or dashes)`);
+      continue;
+    }
     const config: McpServerConfig = { ...base, name };
     if (selection.toUser) byLevel.user.push({ name, config });
     if (selection.toProject) byLevel.project.push({ name, config });

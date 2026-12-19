@@ -18,7 +18,7 @@ export function validateServerName(name: string): string | undefined {
 export function validateServer(server: McpServerConfig): string[] {
   const errors: string[] = [];
   const nameError = validateServerName(server.name);
-  if (nameError) errors.push(nameError);
+  if (nameError) errors.push(server.name.trim() ? `${server.name}: ${nameError}` : nameError);
   if (!server.command && !server.url) errors.push(`${server.name}: set either command (stdio) or url (HTTP).`);
   if (server.command && server.url) errors.push(`${server.name}: set either command or url, not both.`);
   if (server.command && server.command.length === 0) errors.push(`${server.name}: command must not be empty.`);

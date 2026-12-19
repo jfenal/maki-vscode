@@ -155,6 +155,7 @@ style.textContent = `
   .import-badge { align-self: flex-start; font-size: 0.78em; padding: 1px 7px; border-radius: 9px; background: var(--vscode-badge-background, #4d4d4d); color: var(--vscode-badge-foreground, #fff); }
   .import-preview { font-family: var(--vscode-editor-font-family, monospace); font-size: 0.82em; color: var(--vscode-descriptionForeground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .import-name-input { font-family: var(--vscode-editor-font-family, monospace); }
+  .import-name-error { color: var(--vscode-errorForeground, #f14c4c); font-size: 0.85em; margin-top: 2px; }
   .import-target { display: flex; align-items: center; gap: 6px; }
   .import-target input[type="checkbox"] { width: auto; margin: 0; flex: none; }
   .import-status-badge { font-size: 0.78em; padding: 1px 6px; border-radius: 9px; white-space: nowrap; border: 1px solid transparent; }
@@ -221,6 +222,9 @@ let importNotes: string[] = [];
 let importHasWorkspace = true;
 
 type ImportStatus = 'imported' | 'name-taken' | 'new';
+
+/** Mirrors maki's server-name rule (ASCII alphanumeric + dashes, 1-64 chars); host remains the authority. */
+const SERVER_NAME_RE = /^[a-zA-Z0-9-]{1,64}$/;
 
 function importStatusOf(row: ImportRow, level: 'user' | 'project'): ImportStatus {
   const list = level === 'user' ? importExisting.user : importExisting.project;
@@ -1499,10 +1503,19 @@ function renderImportModal(): HTMLElement {
     const projectBadge = h('span', {});
     refreshStatus(row, userBadge, projectBadge);
 
+    const nameError = h('div', { class: 'import-name-error' });
+    const refreshNameError = (): void => {
+      const trimmed = row.name.trim();
+      const invalid = trimmed !== '' && !SERVER_NAME_RE.test(trimmed);
+      nameError.textContent = invalid ? 'Must be 1-64 chars: letters, digits, or dashes.' : '';
+      nameError.style.display = invalid ? '' : 'none';
+    };
     const nameInput = input(row.name, v => {
       row.name = v;
       refreshStatus(row, userBadge, projectBadge);
+      refreshNameError();
     }, { class: 'import-name-input' });
+    refreshNameError();
 
     const userBox = checkboxInput(row.toUser, v => {
       row.toUser = v;
@@ -1520,7 +1533,7 @@ function renderImportModal(): HTMLElement {
       h(
         'div',
         { class: 'import-row' },
-        nameInput,
+        h('div', {}, nameInput, nameError),
         h(
           'div',
           { class: 'import-src' },
@@ -1635,7 +1648,7 @@ window.addEventListener('message', (event: MessageEvent) => {
     const notes = Array.isArray(message.notes) ? (message.notes as string[]) : [];
     const parts: string[] = [];
     if (added.length) parts.push(`Imported ${added.length === 1 ? 'server' : `${added.length} servers`}: ${added.join(', ')}.`);
-    if (skipped.length) parts.push(`Skipped (name already exists): ${skipped.join(', ')}.`);
+    if (skipped.length) parts.push(`Skipped: ${skipped.join(', ')}.`);
     if (!parts.length) parts.push('Nothing imported.');
     if (notes.length) parts.push(...notes);
     status = { kind: '', message: parts.join(' '), ok: added.length > 0 };
