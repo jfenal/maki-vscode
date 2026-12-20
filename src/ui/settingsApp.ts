@@ -365,15 +365,26 @@ function collectMcp(d: Draft): McpFile {
     delete out.commandText;
     delete out.envText;
     delete out.headerText;
-    const command = lines(s.commandText);
-    if (command.length) out.command = command;
-    else delete out.command;
-    const environment = parsePairs(s.envText);
-    if (environment) out.environment = environment;
-    else delete out.environment;
-    const headers = parsePairs(s.headerText);
-    if (headers) out.headers = headers;
-    else delete out.headers;
+    if (s.url) {
+      // http: command/env belong to the hidden stdio form — never send stale drafts.
+      delete out.command;
+      delete out.environment;
+      const headers = parsePairs(s.headerText);
+      if (headers) out.headers = headers;
+      else delete out.headers;
+    } else {
+      // stdio: drop http-only fields so hidden drafts can't conflict or leak.
+      delete out.url;
+      delete out.headers;
+      delete out.oauth;
+      delete out.caFile;
+      const command = lines(s.commandText);
+      if (command.length) out.command = command;
+      else delete out.command;
+      const environment = parsePairs(s.envText);
+      if (environment) out.environment = environment;
+      else delete out.environment;
+    }
     return out as unknown as McpServerConfig;
   });
   const deferToolsText = d.mcp.deferToolsText.trim();

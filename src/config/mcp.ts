@@ -122,7 +122,8 @@ export function serializeMcpFile(file: McpFile): string {
         if (server.oauth.callbackPath) oauth.callback_path = server.oauth.callbackPath;
         if (server.oauth.callbackHostname) oauth.callback_hostname = server.oauth.callbackHostname;
         if (server.oauth.callbackScheme) oauth.callback_scheme = server.oauth.callbackScheme;
-        entry.oauth = oauth;
+        // Only write the table when it has keys; an empty one is pure noise.
+        if (Object.keys(oauth).length) entry.oauth = oauth;
       }
       if (server.caFile) entry.ca_file = server.caFile;
     }
