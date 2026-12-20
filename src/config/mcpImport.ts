@@ -81,6 +81,24 @@ function toStringMap(value: Record<string, unknown>): Record<string, string> {
   return out;
 }
 
+/** Index of the next significant character after `from`, skipping whitespace and comments. */
+function nextSignificant(text: string, from: number): number {
+  const n = text.length;
+  let j = from;
+  for (;;) {
+    while (j < n && /\s/.test(text[j])) j += 1;
+    if (text[j] === '/' && j + 1 < n && text[j + 1] === '/') {
+      while (j < n && text[j] !== '\n') j += 1;
+    } else if (text[j] === '/' && j + 1 < n && text[j + 1] === '*') {
+      j += 2;
+      while (j + 1 < n && !(text[j] === '*' && text[j + 1] === '/')) j += 1;
+      j += 2;
+    } else {
+      return j;
+    }
+  }
+}
+
 /** Strip // and /* *​/ comments and trailing commas without touching string contents. */
 function parseJsonLenient(text: string): unknown {
   const stripped: string[] = [];
@@ -114,14 +132,19 @@ function parseJsonLenient(text: string): unknown {
       i += 2;
       continue;
     }
+    // Drop trailing commas — a comma whose next significant character is } or ]. Decided inside
+    // the string-aware lexer so commas inside string literals are never touched.
+    if (c === ',' && !inString) {
+      const next = text[nextSignificant(text, i + 1)];
+      if (next === '}' || next === ']') {
+        i += 1;
+        continue;
+      }
+    }
     stripped.push(c);
     i += 1;
   }
-  // Drop trailing commas: a comma followed (after whitespace) by } or ].
-  const cleaned = stripped
-    .join('')
-    .replace(/,(\s*[}\]])/g, '$1');
-  return JSON.parse(cleaned);
+  return JSON.parse(stripped.join(''));
 }
 
 /** Convert a Claude/Cursor/Codex-style server object into a maki McpServerConfig. */
@@ -349,7 +372,13 @@ export async function applyMcpImport(
       }
       dir = await projectConfigDir(folder);
     }
-    const { file } = await readMcpFile(dir);
+    const { file, errors } = await readMcpFile(dir);
+    if (errors.length) {
+      // Never write over a file we could not parse — readMcpFile returns an empty server list on
+      // failure, and writing that back would clobber the user's entire mcp.toml.
+      outcome.notes.push(`${level}: import skipped — ${errors.join(' ')}`);
+      continue;
+    }
     const taken = new Set(file.servers.map(s => s.name));
     for (const entry of entries) {
       if (taken.has(entry.name)) {

@@ -1471,7 +1471,7 @@ function renderImportModal(): HTMLElement {
       return;
     }
     post({ type: 'importMcp', selections });
-  }, { class: 'btn' });
+  }, { class: 'btn' }) as HTMLButtonElement;
 
   const userHeaderBox = checkboxInput(false, v => {
     for (let i = 0; i < rows.length; i++) {
@@ -1492,6 +1492,14 @@ function renderImportModal(): HTMLElement {
   const updateCount = (): void => {
     const n = rows.filter(r => r.toUser || r.toProject).length;
     importBtn.textContent = n ? `Import (${n})` : 'Import';
+    // Block Import upfront when a selected row has an invalid name, instead of only reporting
+    // the skip after the fact.
+    const invalidSelected = rows.some(r => {
+      const trimmed = r.name.trim();
+      return (r.toUser || r.toProject) && trimmed !== '' && !SERVER_NAME_RE.test(trimmed);
+    });
+    importBtn.disabled = invalidSelected;
+    importBtn.title = invalidSelected ? 'Fix the invalid server name(s) first.' : '';
     userHeaderBox.checked = rows.length > 0 && rows.every(r => r.toUser);
     projectHeaderBox.checked = importHasWorkspace && rows.length > 0 && rows.every(r => r.toProject);
   };
