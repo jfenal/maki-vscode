@@ -140,15 +140,15 @@ export function serializePermissionsFile(file: PermissionsFile): string {
   for (const [name, tool] of Object.entries(file.tools)) {
     const section: Record<string, unknown> = {};
     if (tool.allow !== undefined) section.allow = tool.allow;
-    if (tool.deny !== undefined && tool.deny.length) section.deny = tool.deny;
+    if (tool.deny !== undefined) section.deny = tool.deny;
     if (tool.default) section.default = tool.default;
     root[name] = section;
   }
   const mcp: Record<string, unknown> = {};
   for (const [server, entry] of Object.entries(file.mcpServers)) {
     const section: Record<string, unknown> = {};
-    if (entry.allow !== undefined && entry.allow.length) section.allow = entry.allow;
-    if (entry.deny !== undefined && entry.deny.length) section.deny = entry.deny;
+    if (entry.allow !== undefined) section.allow = entry.allow;
+    if (entry.deny !== undefined) section.deny = entry.deny;
     if (entry.default) section.default = entry.default;
     mcp[server] = section;
   }
