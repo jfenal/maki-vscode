@@ -1,4 +1,5 @@
 import { randomBytes } from 'crypto';
+import { basename, sep } from 'path';
 import * as vscode from 'vscode';
 import { sanitizeCommandName } from '../config/commands';
 import { validateServer } from '../config/mcp';
@@ -49,10 +50,23 @@ export function openSettings(context: vscode.ExtensionContext, level: ConfigLeve
   void controller.setLevel(level);
 }
 
+function defaultProjectFolder(): string | undefined {
+  const folders = vscode.workspace.workspaceFolders ?? [];
+  if (folders.length === 0) return undefined;
+  const editor = vscode.window.activeTextEditor;
+  if (editor) {
+    const file = editor.document.uri.fsPath;
+    const containing = folders.find(f => file === f.uri.fsPath || file.startsWith(f.uri.fsPath + sep));
+    if (containing) return containing.uri.fsPath;
+  }
+  return folders[0].uri.fsPath;
+}
+
 class SettingsController {
   private level: ConfigLevel = 'user';
   private snapshot?: LevelSnapshot;
   private folder?: string;
+  private folderPinned = false;
   private trustedRoot?: string;
   private discovery?: { servers: DiscoveredServer[]; configs: Map<string, McpServerConfig> };
 
@@ -86,7 +100,8 @@ class SettingsController {
   }
 
   async setLevel(level: ConfigLevel): Promise<void> {
-    this.folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    // Follow the active editor's folder until the user explicitly picks one.
+    if (!this.folderPinned) this.folder = defaultProjectFolder();
     let note: string | undefined;
     let effective = level;
     if (level === 'project' && !this.folder) {
@@ -118,12 +133,18 @@ class SettingsController {
         trust = null;
       }
     }
+    const folders = (vscode.workspace.workspaceFolders ?? []).map(folder => ({
+      name: basename(folder.uri.fsPath),
+      path: folder.uri.fsPath,
+    }));
     this.post({
       type: 'state',
       state: {
         level: this.level,
         dir: this.snapshot.dir,
         hasWorkspace: Boolean(this.folder),
+        folders,
+        folder: this.folder,
         note,
         trust,
         knownPlugins: KNOWN_PLUGINS,
@@ -141,6 +162,18 @@ class SettingsController {
       case 'setLevel': {
         const level = message.level;
         if (level === 'user' || level === 'project') await this.setLevel(level);
+        break;
+      }
+      case 'setFolder': {
+        const path = typeof message.path === 'string' ? message.path : '';
+        const folders = vscode.workspace.workspaceFolders ?? [];
+        if (!folders.some(f => f.uri.fsPath === path)) {
+          this.post({ type: 'error', message: `Folder is not part of this workspace: ${path}` });
+          break;
+        }
+        this.folder = path;
+        this.folderPinned = true;
+        await this.setLevel(this.level);
         break;
       }
       case 'save': {
