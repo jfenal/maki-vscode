@@ -16,29 +16,40 @@ export function userConfigDir(): string {
   return path.join(base, 'maki');
 }
 
-function exec(args: string[], bin: string, cwd?: string): Promise<{ stdout: string; stderr: string }> {
+interface ExecResult {
+  stdout: string;
+  stderr: string;
+  failed: boolean;
+}
+
+function exec(args: string[], bin: string, cwd?: string): Promise<ExecResult> {
   return new Promise(resolve => {
     execFile(bin, args, { cwd, timeout: 15_000 }, (error, stdout, stderr) => {
       if (error) {
         const detail = stderr.trim() || stdout.trim() || error.message;
-        resolve({ stdout: '', stderr: detail });
+        resolve({ stdout: '', stderr: detail, failed: true });
         return;
       }
-      resolve({ stdout, stderr });
+      resolve({ stdout, stderr, failed: false });
     });
   });
 }
 
-export function runMaki(args: string[], cwd?: string): Promise<{ stdout: string; stderr: string }> {
+export function runMaki(args: string[], cwd?: string): Promise<ExecResult> {
   return exec(args, makiBinary(), cwd);
 }
 
-function runGit(args: string[], cwd?: string): Promise<{ stdout: string; stderr: string }> {
+function runGit(args: string[], cwd?: string): Promise<ExecResult> {
   return exec(args, 'git', cwd);
 }
 
 export async function trustStoredPaths(): Promise<string[]> {
-  const { stdout } = await runMaki(['trust', 'list']);
+  const { stdout, stderr, failed } = await runMaki(['trust', 'list']);
+  if (failed) {
+    // Throwing keeps "could not determine trust" distinct from "nothing is trusted";
+    // callers must not render a missing/failed CLI as an untrusted project.
+    throw new Error(stderr || 'maki trust list failed');
+  }
   return stdout
     .split('\n')
     .map(line => line.trim())
@@ -48,7 +59,12 @@ export async function trustStoredPaths(): Promise<string[]> {
 }
 
 function samePath(a: string, b: string): boolean {
-  const norm = (p: string) => path.resolve(p).replace(/\\/g, '/').toLowerCase();
+  const norm = (p: string) => {
+    const resolved = path.resolve(p);
+    // Backslash folding and case folding are Windows quirks; applying them elsewhere
+    // would falsely match distinct directories on case-sensitive filesystems.
+    return process.platform === 'win32' ? resolved.replace(/\\/g, '/').toLowerCase() : resolved;
+  };
   return norm(a) === norm(b);
 }
 
