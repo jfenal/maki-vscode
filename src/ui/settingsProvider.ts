@@ -126,11 +126,12 @@ class SettingsController {
   private async postState(note?: string): Promise<void> {
     if (!this.snapshot) return;
     let trust: { trusted: boolean; storedPaths: string[] } | null = null;
+    let trustError: string | undefined;
     if (this.level === 'project' && this.trustedRoot) {
       try {
         trust = await trustStatus(this.trustedRoot);
-      } catch {
-        trust = null;
+      } catch (error) {
+        trustError = error instanceof Error ? error.message : String(error);
       }
     }
     const folders = (vscode.workspace.workspaceFolders ?? []).map(folder => ({
@@ -151,6 +152,10 @@ class SettingsController {
         snapshot: this.snapshot,
       },
     });
+    // Posted after the state: the webview resets the status row on level changes.
+    if (trustError) {
+      this.post({ type: 'error', message: `Could not read trust status: ${trustError}` });
+    }
   }
 
   private post(message: Record<string, unknown>): void {
