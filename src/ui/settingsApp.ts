@@ -15,6 +15,8 @@ interface SettingsState {
   level: 'user' | 'project';
   dir: string;
   hasWorkspace: boolean;
+  folders: Array<{ name: string; path: string }>;
+  folder?: string;
   note?: string;
   trust: { trusted: boolean; storedPaths: string[] } | null;
   knownPlugins: string[];
@@ -106,6 +108,7 @@ style.textContent = `
   .header-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
   .level-toggle { display: flex; gap: 6px; }
   .dir-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+  .folder-select { display: flex; align-items: center; gap: 6px; font-size: 0.9em; }
   .dir { font-family: var(--vscode-editor-font-family, monospace); font-size: 0.9em; background: var(--vscode-textCodeBlock-background, #0002); padding: 2px 6px; border-radius: 3px; word-break: break-all; }
   .note { margin-top: 8px; color: var(--vscode-descriptionForeground); }
   .trust-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; padding: 8px 12px; border-radius: 4px; border: 1px solid transparent; }
@@ -638,6 +641,7 @@ function renderHeader(): HTMLElement {
     h(
       'div',
       { class: 'dir-row' },
+      s.level === 'project' && s.folders.length > 1 ? renderFolderSelect(s) : null,
       h('code', { class: 'dir', text: s.dir }),
       button('Reveal', () => post({ type: 'revealDir' }), { class: 'btn secondary' }),
     ),
@@ -648,6 +652,20 @@ function renderHeader(): HTMLElement {
       : null,
   );
   return header;
+}
+
+function renderFolderSelect(s: SettingsState): HTMLElement {
+  const nameCounts = new Map<string, number>();
+  for (const f of s.folders) nameCounts.set(f.name, (nameCounts.get(f.name) ?? 0) + 1);
+  const options = s.folders.map(
+    f => [f.path, (nameCounts.get(f.name) ?? 0) > 1 ? f.path : f.name] as [string, string],
+  );
+  return h(
+    'label',
+    { class: 'folder-select' },
+    'Folder: ',
+    sel(options, s.folder ?? '', path => post({ type: 'setFolder', path })),
+  );
 }
 
 function renderTrustBanner(trust: { trusted: boolean; storedPaths: string[] }): HTMLElement {
