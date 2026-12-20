@@ -39,6 +39,10 @@ interface PermToolDraft {
   allowText: string;
   denyText: string;
   defaultText: string;
+  // True when the file explicitly wrote allow = [] / deny = []. Patterns win when
+  // typed; empty text with the flag keeps the explicit empty list instead of unset.
+  allowEmpty?: boolean;
+  denyEmpty?: boolean;
 }
 
 interface PermServerDraft {
@@ -47,6 +51,8 @@ interface PermServerDraft {
   allowText: string;
   denyText: string;
   defaultText: string;
+  allowEmpty?: boolean;
+  denyEmpty?: boolean;
 }
 
 interface PermDraft {
@@ -289,14 +295,18 @@ function initDraft(snapshot: LevelSnapshot): Draft {
         isNew: false,
         allowAll: tool.allow === true,
         allowText: Array.isArray(tool.allow) ? tool.allow.join('\n') : '',
+        allowEmpty: Array.isArray(tool.allow) && tool.allow.length === 0,
         denyText: (tool.deny ?? []).join('\n'),
+        denyEmpty: Array.isArray(tool.deny) && tool.deny.length === 0,
         defaultText: tool.default ?? '',
       })),
       mcpServers: Object.entries(snapshot.permissions.mcpServers).map(([name, perms]) => ({
         name,
         isNew: false,
         allowText: (perms.allow ?? []).join('\n'),
+        allowEmpty: Array.isArray(perms.allow) && perms.allow.length === 0,
         denyText: (perms.deny ?? []).join('\n'),
+        denyEmpty: Array.isArray(perms.deny) && perms.deny.length === 0,
         defaultText: perms.default ?? '',
       })),
     },
@@ -402,9 +412,11 @@ function collectPermissions(d: Draft): PermissionsFile {
     else {
       const patterns = lines(t.allowText);
       if (patterns.length) entry.allow = patterns;
+      else if (t.allowEmpty) entry.allow = [];
     }
     const deny = lines(t.denyText);
     if (deny.length) entry.deny = deny;
+    else if (t.denyEmpty) entry.deny = [];
     if (t.defaultText) entry.default = t.defaultText as Effect;
     if (entry.allow !== undefined || entry.deny !== undefined || entry.default !== undefined) {
       tools[t.name] = entry;
@@ -415,8 +427,10 @@ function collectPermissions(d: Draft): PermissionsFile {
     const entry: PermissionsFile['mcpServers'][string] = {};
     const allow = lines(s.allowText);
     if (allow.length) entry.allow = allow;
+    else if (s.allowEmpty) entry.allow = [];
     const deny = lines(s.denyText);
     if (deny.length) entry.deny = deny;
+    else if (s.denyEmpty) entry.deny = [];
     if (s.defaultText) entry.default = s.defaultText as Effect;
     if (entry.allow !== undefined || entry.deny !== undefined || entry.default !== undefined) {
       mcpServers[s.name] = entry;
@@ -1064,11 +1078,15 @@ function permToolCard(d: Draft, tool: PermToolDraft): HTMLElement {
       area(tool.allowText, v => {
         tool.allowText = v;
       }, 2),
-      'One glob pattern per line, e.g. "git *" or "src/**". Ignored when allow-everything is on.',
+      tool.allowEmpty && !tool.allowText.trim()
+        ? 'Explicit empty list in the file: saves as allow = [] (nothing matches, falls through to default) unless you type patterns.'
+        : 'One glob pattern per line, e.g. "git *" or "src/**". Ignored when allow-everything is on.',
     ),
     field('Deny patterns', area(tool.denyText, v => {
       tool.denyText = v;
-    }, 2), 'One pattern per line.'),
+    }, 2), tool.denyEmpty && !tool.denyText.trim()
+      ? 'Explicit empty list in the file: saves as deny = [] unless you type patterns.'
+      : 'One pattern per line.'),
     field('Default', sel(EFFECT_OPTIONS, tool.defaultText, v => {
       tool.defaultText = v;
     })),
@@ -1091,10 +1109,14 @@ function permServerCard(d: Draft, server: PermServerDraft): HTMLElement {
     ),
     field('Allow (tool names)', area(server.allowText, v => {
       server.allowText = v;
-    }, 2), 'One tool name per line.'),
+    }, 2), server.allowEmpty && !server.allowText.trim()
+      ? 'Explicit empty list in the file: saves as allow = [] unless you type tool names.'
+      : 'One tool name per line.'),
     field('Deny (tool names)', area(server.denyText, v => {
       server.denyText = v;
-    }, 2), 'One tool name per line.'),
+    }, 2), server.denyEmpty && !server.denyText.trim()
+      ? 'Explicit empty list in the file: saves as deny = [] unless you type tool names.'
+      : 'One tool name per line.'),
     field('Default', sel(EFFECT_OPTIONS, server.defaultText, v => {
       server.defaultText = v;
     })),
