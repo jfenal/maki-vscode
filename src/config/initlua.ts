@@ -3,6 +3,7 @@ import * as path from 'path';
 import {
   AgentFileConfig,
   InitLuaConfig,
+  InstructionsFileConfig,
   InitLuaFile,
   NetFileConfig,
   ProviderSectionConfig,
@@ -58,10 +59,9 @@ function tokenize(source: string): Token[] {
       i++;
       while (i < source.length && source[i] !== quote) {
         if (source[i] === '\\') {
-          const next = source[i + 1];
-          if (next === undefined) throw new LuaParseError('unterminated string');
-          out += decodeEscape(next);
-          i += 2;
+          const esc = decodeEscape(source, i + 1);
+          out += esc.value;
+          i = esc.next;
         } else if (source[i] === '\n') {
           throw new LuaParseError('unterminated string');
         } else {
@@ -99,34 +99,54 @@ function tokenize(source: string): Token[] {
   return tokens;
 }
 
-function decodeEscape(next: string): string {
-  switch (next) {
+// Decodes the escape sequence starting at `source[i]` (the character after the backslash).
+// Supports Lua's single-char escapes, \ddd (1-3 decimal digits), \xXX, and \u{XXX}.
+// Returns the decoded text and the index just past the whole sequence.
+function decodeEscape(source: string, i: number): { value: string; next: number } {
+  const ch = source[i];
+  if (ch === undefined) throw new LuaParseError('unterminated string');
+  switch (ch) {
     case 'n':
-      return '\n';
+      return { value: '\n', next: i + 1 };
     case 't':
-      return '\t';
+      return { value: '\t', next: i + 1 };
     case 'r':
-      return '\r';
+      return { value: '\r', next: i + 1 };
     case 'a':
-      return '\x07';
+      return { value: '\x07', next: i + 1 };
     case 'b':
-      return '\b';
+      return { value: '\b', next: i + 1 };
     case 'f':
-      return '\f';
+      return { value: '\f', next: i + 1 };
     case 'v':
-      return '\v';
-    case '0':
-      return '\0';
+      return { value: '\v', next: i + 1 };
     case '\\':
-      return '\\';
+      return { value: '\\', next: i + 1 };
     case '"':
-      return '"';
+      return { value: '"', next: i + 1 };
     case "'":
-      return "'";
+      return { value: "'", next: i + 1 };
     case '\n':
-      return '';
-    default:
-      return next;
+      return { value: '', next: i + 1 };
+    case 'x': {
+      const hex = /^x([0-9A-Fa-f]{2})/.exec(source.slice(i));
+      if (!hex) throw new LuaParseError(`invalid \\x escape at offset ${i}`);
+      return { value: String.fromCharCode(parseInt(hex[1], 16)), next: i + 3 };
+    }
+    case 'u': {
+      const uni = /^u\{([0-9A-Fa-f]{1,6})\}/.exec(source.slice(i));
+      if (!uni) throw new LuaParseError(`invalid \\u{} escape at offset ${i}`);
+      return { value: String.fromCodePoint(parseInt(uni[1], 16)), next: i + uni[0].length };
+    }
+    default: {
+      if (/[0-9]/.test(ch)) {
+        const digits = /^[0-9]{1,3}/.exec(source.slice(i))![0];
+        const code = parseInt(digits, 10);
+        if (code > 255) throw new LuaParseError(`decimal escape out of range at offset ${i}`);
+        return { value: String.fromCharCode(code), next: i + digits.length };
+      }
+      return { value: ch, next: i + 1 };
+    }
   }
 }
 
@@ -526,7 +546,67 @@ function treeToConfig(table: LuaTable): InitLuaConfig {
     if (Object.keys(out).length) config.plugins = out;
   }
 
+  const instructions = tableOf(table.instructions);
+  if (instructions) {
+    const section: InstructionsFileConfig = {};
+    const files = asStringArray(instructions.files);
+    if (files !== undefined) section.files = files;
+    if (Array.isArray(instructions.overrides)) {
+      const overrides: NonNullable<InstructionsFileConfig['overrides']> = [];
+      for (const entry of instructions.overrides) {
+        const override = tableOf(entry);
+        if (!override) continue;
+        const item: { path?: string; remote?: string; files?: string[] } = {};
+        const overridePath = asString(override.path);
+        if (overridePath !== undefined) item.path = overridePath;
+        const remote = asString(override.remote);
+        if (remote !== undefined) item.remote = remote;
+        const overrideFiles = asStringArray(override.files);
+        if (overrideFiles !== undefined) item.files = overrideFiles;
+        overrides.push(item);
+      }
+      if (overrides.length) section.overrides = overrides;
+    }
+    if (Object.keys(section).length) config.instructions = section;
+  }
+
   return config;
+}
+
+// JSON.stringify is not a valid Lua string serializer: \u00XX escapes do not exist in Lua.
+// Control characters use the portable 3-digit decimal escape (\0NN); everything else, including
+// UTF-8 text, is emitted literally.
+function luaString(value: string): string {
+  let out = '"';
+  for (const ch of value) {
+    switch (ch) {
+      case '"':
+        out += '\\"';
+        break;
+      case '\\':
+        out += '\\\\';
+        break;
+      case '\n':
+        out += '\\n';
+        break;
+      case '\r':
+        out += '\\r';
+        break;
+      case '\t':
+        out += '\\t';
+        break;
+      default: {
+        const code = ch.codePointAt(0) as number;
+        if (code < 0x20 || code === 0x7f) {
+          // Always 3 digits so a following digit cannot be absorbed into the escape.
+          out += `\\${code.toString(10).padStart(3, '0')}`;
+        } else {
+          out += ch;
+        }
+      }
+    }
+  }
+  return `${out}"`;
 }
 
 function luaLiteral(value: LuaValue, indent = 0): string {
@@ -535,7 +615,7 @@ function luaLiteral(value: LuaValue, indent = 0): string {
   if (value === null) return 'nil';
   if (typeof value === 'boolean') return value ? 'true' : 'false';
   if (typeof value === 'number') return String(value);
-  if (typeof value === 'string') return JSON.stringify(value);
+  if (typeof value === 'string') return luaString(value);
   if (Array.isArray(value)) {
     if (!value.length) return '{}';
     const items = value.map(item => luaLiteral(item, indent));
@@ -549,11 +629,18 @@ function luaLiteral(value: LuaValue, indent = 0): string {
   return `{\n${lines.join(',\n')}\n${pad}}`;
 }
 
+// All Lua reserved words; none may appear as a bare table key.
+const LUA_RESERVED = new Set([
+  'and', 'break', 'do', 'else', 'elseif', 'end', 'false', 'for', 'function', 'goto',
+  'if', 'in', 'local', 'nil', 'not', 'or', 'repeat', 'return', 'then', 'true', 'until', 'while',
+]);
+
 function keyName(key: string): string {
-  if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) && !['true', 'false', 'nil', 'and', 'or', 'not', 'end', 'function'].includes(key)) {
+  if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) && !LUA_RESERVED.has(key)) {
     return key;
   }
-  return JSON.stringify(key);
+  // Quoted keys must be bracketed in a table constructor: ["key"] = value, not "key" = value.
+  return `[${JSON.stringify(key)}]`;
 }
 
 export function serializeInitLua(config: InitLuaConfig): string {
