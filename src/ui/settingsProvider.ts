@@ -290,9 +290,8 @@ class SettingsController {
           const data = payload as { commands: Array<Omit<CommandFile, 'path'>>; deleted: string[] };
           const errors: string[] = [];
           for (const command of data.commands) {
-            if (!sanitizeCommandName(command.name)) {
-              errors.push(`Invalid command name "${command.name}". Use letters, digits, dashes and underscores.`);
-            }
+            const nameError = sanitizeCommandName(command.name);
+            if (nameError !== undefined) errors.push(nameError);
           }
           if (errors.length) {
             this.post({ type: 'error', message: errors.join('\n') });
