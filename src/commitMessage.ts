@@ -74,30 +74,73 @@ async function summarize(repo: string, diff: string): Promise<string | undefined
     '',
     diff,
   ].join('\n');
-  const output = await runMakiPrint(binary, repo, instruction);
-  if (output === undefined) return undefined;
-  return extractResult(output);
+  const run = await runMakiPrint(binary, repo, instruction);
+  if (run.spawnError) {
+    void vscode.window.showErrorMessage(`Maki: could not run '${binary}' — ${run.spawnError.message}`);
+    return undefined;
+  }
+  if (run.timedOut) {
+    void vscode.window.showErrorMessage(`Maki: commit message generation timed out after ${GEN_TIMEOUT_MS / 1000}s.`);
+    return undefined;
+  }
+  if (run.code !== 0) {
+    const detail = tail(run.stderr || run.stdout);
+    void vscode.window.showErrorMessage(
+      `Maki: commit message generation failed (exit ${run.code}).${detail ? ` ${detail}` : ''}`,
+    );
+    return undefined;
+  }
+  return extractResult(run.stdout);
 }
 
-function runMakiPrint(binary: string, repo: string, input: string): Promise<string | undefined> {
+interface MakiPrintRun {
+  stdout: string;
+  stderr: string;
+  code: number | null;
+  timedOut: boolean;
+  spawnError?: Error;
+}
+
+function runMakiPrint(binary: string, repo: string, input: string): Promise<MakiPrintRun> {
   return new Promise(resolve => {
     const proc = spawn(binary, ['--print', '--output-format', 'json'], { cwd: repo });
     let stdout = '';
-    const timer = setTimeout(() => proc.kill(), GEN_TIMEOUT_MS);
+    let stderr = '';
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      proc.kill();
+    }, GEN_TIMEOUT_MS);
+    // Decode incrementally so multi-byte UTF-8 split across chunks isn't mangled.
+    proc.stdout.setEncoding('utf8');
+    proc.stderr.setEncoding('utf8');
     proc.stdout.on('data', chunk => {
       stdout += chunk;
     });
-    proc.on('error', () => {
-      clearTimeout(timer);
-      resolve(undefined);
+    proc.stderr.on('data', chunk => {
+      stderr += chunk;
     });
-    proc.on('close', () => {
+    proc.on('error', err => {
       clearTimeout(timer);
-      resolve(stdout || undefined);
+      resolve({ stdout, stderr, code: null, timedOut, spawnError: err });
+    });
+    proc.on('close', code => {
+      clearTimeout(timer);
+      resolve({ stdout, stderr, code, timedOut });
     });
     proc.stdin.on('error', () => {});
     proc.stdin.end(input);
   });
+}
+
+function tail(text: string): string {
+  return text
+    .trim()
+    .split('\n')
+    .filter(line => line.trim())
+    .slice(-3)
+    .join('\n')
+    .trim();
 }
 
 function extractResult(output: string): string | undefined {
@@ -106,13 +149,20 @@ function extractResult(output: string): string | undefined {
     try {
       const parsed = JSON.parse(lines[i]) as { type?: string; is_error?: boolean; result?: string };
       if (parsed.type === 'result' || parsed.result !== undefined) {
-        if (parsed.is_error) return undefined;
+        if (parsed.is_error) {
+          void vscode.window.showErrorMessage(
+            `Maki: commit message generation failed — ${parsed.result?.trim() || 'unknown error'}`,
+          );
+          return undefined;
+        }
         return parsed.result?.trim() || undefined;
       }
     } catch {
       continue;
     }
   }
+  // Only reached on exit code 0 (summarize gates on it), so raw stdout here
+  // is maki's actual output rather than an error dump.
   return output.trim() || undefined;
 }
 
@@ -124,9 +174,12 @@ async function deliver(repo: string, message: string): Promise<void> {
     'Maki: commit message copied to clipboard — focus the commit message box, then paste.',
     paste,
   );
-  if (picked === paste) {
-    await vscode.commands.executeCommand('type', { text: message });
-  }
+  if (picked !== paste) return;
+  // Focus the SCM commit input first so the text lands there instead of
+  // whatever happens to have focus (e.g. the active editor).
+  await vscode.commands.executeCommand('workbench.scm.focus');
+  await vscode.commands.executeCommand('workbench.scm.action.focusNextInput');
+  await vscode.commands.executeCommand('type', { text: message });
 }
 
 async function fillGitInputBox(repo: string, message: string): Promise<boolean> {
