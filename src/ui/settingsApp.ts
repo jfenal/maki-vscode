@@ -202,6 +202,9 @@ let state: SettingsState | null = null;
 let draft: Draft | null = null;
 let activeSection = 'mcp';
 let status: { kind: string; message: string; ok: boolean } | null = null;
+// Set when a section was saved; the next `state` message carries the fresh snapshot that
+// section should be resynced from (see resyncSection).
+let pendingResync: string | null = null;
 
 interface ImportRow {
   id: string;
@@ -314,6 +317,32 @@ function initDraft(snapshot: LevelSnapshot): Draft {
     })),
     deletedCommands: [],
   };
+}
+
+// Rebuild only the draft section that was just saved, from the fresh snapshot. Other sections
+// keep their unsaved edits. Without this the draft goes stale after every save: deletedCommands
+// would keep re-deleting recreated commands and new commands would keep isNew, orphaning files.
+function resyncSection(draft: Draft, snapshot: LevelSnapshot, kind: string): void {
+  const fresh = initDraft(snapshot);
+  switch (kind) {
+    case 'mcp':
+      draft.mcp = fresh.mcp;
+      break;
+    case 'providers':
+      draft.providers = fresh.providers;
+      break;
+    case 'permissions':
+      draft.permissions = fresh.permissions;
+      break;
+    case 'initlua':
+      draft.initLua = fresh.initLua;
+      draft.initLuaUi = fresh.initLuaUi;
+      break;
+    case 'commands':
+      draft.commands = fresh.commands;
+      draft.deletedCommands = [];
+      break;
+  }
 }
 
 function stripEmpty(value: unknown): unknown {
@@ -1596,10 +1625,17 @@ window.addEventListener('message', (event: MessageEvent) => {
     if (levelChanged || !draft) {
       draft = initDraft(next.snapshot);
       status = null;
+      pendingResync = null;
+    } else if (pendingResync) {
+      resyncSection(draft, next.snapshot, pendingResync);
+      pendingResync = null;
     }
     renderApp();
   } else if (message.type === 'saved') {
-    status = { kind: String(message.kind), message: String(message.message ?? 'Saved'), ok: true };
+    const kind = String(message.kind);
+    status = { kind, message: String(message.message ?? 'Saved'), ok: true };
+    // The provider posts the fresh state right after saving; resync that section when it lands.
+    if (['mcp', 'providers', 'permissions', 'initlua', 'commands'].includes(kind)) pendingResync = kind;
     renderStatus();
   } else if (message.type === 'error') {
     status = { kind: '', message: String(message.message), ok: false };
