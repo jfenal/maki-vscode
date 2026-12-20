@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { basename } from 'path';
 import { SessionManager, type SessionSnapshot } from './sessions/manager';
-import { createWorktree, listWorktrees, repoRoot } from './sessions/worktrees';
+import { createWorktree, listWorktrees, repoRoot, validateWorktreeName } from './sessions/worktrees';
 
 interface QuickPickItem extends vscode.QuickPickItem {
   action?: () => unknown;
@@ -58,8 +58,7 @@ async function createWorktreeSession(manager: SessionManager, root: string): Pro
   const name = await vscode.window.showInputBox({
     prompt: 'New worktree / branch name',
     value: `task-${Date.now().toString(36).slice(-4)}`,
-    validateInput: value =>
-      /^[\w][\w./-]*$/.test(value) ? undefined : 'Invalid name: use letters, digits, / . _ -',
+    validateInput: value => validateWorktreeName(value),
   });
   if (!name) return;
   try {

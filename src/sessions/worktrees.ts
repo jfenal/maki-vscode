@@ -92,7 +92,23 @@ export function worktreePathFor(repoDir: string, name: string): string {
   return join(dirname(repoDir), `${basename(repoDir)}.worktrees`, name);
 }
 
+export async function validateWorktreeName(name: string): Promise<string | undefined> {
+  // Cheap structural gate first: keeps the character contract and stops names that
+  // git could parse as flags. check-ref-format is the authority for the rest.
+  if (!/^[\w][\w./-]*$/.test(name)) {
+    return 'Invalid name: use letters, digits, / . _ -';
+  }
+  try {
+    await run('git', ['check-ref-format', '--branch', name], GIT_OPTS);
+    return undefined;
+  } catch {
+    return 'Invalid name: not a valid git branch (no "..", trailing "." or "/", or ".lock").';
+  }
+}
+
 export async function createWorktree(repoDir: string, name: string, base?: string): Promise<string> {
+  const nameError = await validateWorktreeName(name);
+  if (nameError) throw new Error(nameError);
   const root = (await repoRoot(repoDir)) ?? repoDir;
   const target = worktreePathFor(root, name);
   if (await branchExists(root, name)) {
