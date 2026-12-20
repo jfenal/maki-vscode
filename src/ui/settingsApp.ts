@@ -123,7 +123,10 @@ style.textContent = `
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
   .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0 16px; }
   @media (max-width: 700px) { .grid2, .grid3 { grid-template-columns: 1fr; } }
-  input[type="text"], input[type="number"], textarea, select { width: 100%; padding: 5px 8px; background: var(--vscode-input-background); color: var(--vscode-input-foreground); border: 1px solid var(--vscode-input-border, #555); border-radius: 3px; font-family: inherit; font-size: 1em; }
+  input[type="text"], input[type="password"], input[type="number"], textarea, select { width: 100%; padding: 5px 8px; background: var(--vscode-input-background); color: var(--vscode-input-foreground); border: 1px solid var(--vscode-input-border, #555); border-radius: 3px; font-family: inherit; font-size: 1em; }
+  .secret-row { display: flex; align-items: center; gap: 10px; }
+  .secret-row input { flex: 1; }
+  .secret-row .check { margin: 0; flex: none; }
   textarea { font-family: var(--vscode-editor-font-family, monospace); resize: vertical; }
   input:focus, textarea:focus, select:focus { outline: 1px solid var(--vscode-focusBorder); }
   .check { display: inline-flex; align-items: center; gap: 6px; margin: 4px 12px 4px 0; cursor: pointer; }
@@ -516,6 +519,20 @@ function input(value: string, onInput: (value: string) => void, attrs: Record<st
   return el;
 }
 
+// Secret values are masked by default; the toggle reveals for editing. Re-renders
+// always start masked.
+function secretInput(value: string, onInput: (value: string) => void): HTMLElement {
+  const el = input(value, onInput, { type: 'password', autocomplete: 'off', spellcheck: 'false' });
+  return h(
+    'div',
+    { class: 'secret-row' },
+    el,
+    check(false, v => {
+      el.type = v ? 'text' : 'password';
+    }, 'show'),
+  );
+}
+
 function area(value: string, onInput: (value: string) => void, rows = 3, attrs: Record<string, unknown> = {}): HTMLTextAreaElement {
   const el = h('textarea', { rows: String(rows), ...attrs }) as HTMLTextAreaElement;
   el.value = value;
@@ -811,9 +828,9 @@ function mcpServerCard(d: Draft, server: McpDraftServer): HTMLElement {
         field('OAuth client id', input(oauth.clientId ?? '', v => {
           oauth.clientId = v;
         })),
-        field('OAuth client secret', input(oauth.clientSecret ?? '', v => {
+        field('OAuth client secret', secretInput(oauth.clientSecret ?? '', v => {
           oauth.clientSecret = v;
-        })),
+        }), 'Stored in cleartext in mcp.toml — keep that file out of version control.'),
       ),
       h(
         'div',
@@ -1546,6 +1563,10 @@ function renderImportModal(): HTMLElement {
       h('p', {
         class: 'hint',
         text: 'Discovered from Claude, Cursor, Codex, Antigravity and .agents configs. Tick where each server should land (or use the User/Project headers to select a whole column); the status shows whether an equivalent server already exists there.',
+      }),
+      h('p', {
+        class: 'hint',
+        text: 'Headers, env values, and OAuth secrets are copied verbatim into the destination mcp.toml. Project-level .maki/ is not gitignored by default — do not commit it if the imported config contains secrets.',
       }),
     ),
   );
