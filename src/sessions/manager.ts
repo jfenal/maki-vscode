@@ -265,8 +265,12 @@ export class SessionManager {
       await session.client.request('session/set_mode', { sessionId: session.acpSessionId, modeId });
       session.mode = modeId;
       this.emit();
-    } catch {
-      // mode change failed; keep current mode
+    } catch (err) {
+      void vscode.window.showWarningMessage(
+        `Maki: could not change mode — ${err instanceof Error ? err.message : String(err)}`,
+      );
+      // Re-emit so the dropdown snaps back to the mode that is actually active.
+      this.emit();
     }
   }
 

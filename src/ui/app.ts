@@ -47,6 +47,9 @@ let detailsOpen = saved.detailsOpen;
 let renaming: string | null = null;
 let renameValue = '';
 let followBottom = true;
+// Which thought blocks the user has expanded, keyed by session + content hash
+// so the open state survives the wholesale re-render on every state broadcast.
+const openThoughts = new Set<string>();
 
 const root = document.getElementById('app') as HTMLElement;
 const style = document.createElement('style');
@@ -88,6 +91,29 @@ function esc(text: string): string {
 
 function fmtTokens(value: number): string {
   return value >= 1000 ? `${Math.round(value / 1000)}k` : String(value);
+}
+
+function hash(text: string): string {
+  let h = 5381;
+  for (let i = 0; i < text.length; i++) h = (h * 33) ^ text.charCodeAt(i);
+  return (h >>> 0).toString(36);
+}
+
+interface FieldState {
+  value: string;
+  start: number;
+  end: number;
+  focused: boolean;
+}
+
+function captureField(field: HTMLInputElement | HTMLTextAreaElement | null): FieldState | undefined {
+  if (!field) return undefined;
+  return {
+    value: field.value,
+    start: field.selectionStart ?? 0,
+    end: field.selectionEnd ?? 0,
+    focused: document.activeElement === field,
+  };
 }
 
 window.addEventListener('message', event => {
@@ -141,6 +167,11 @@ function render(): void {
     : true;
   if (!atBottom) followBottom = false;
 
+  // State broadcasts arrive ~20/s while any session streams; capture in-flight
+  // input so the re-render doesn't wipe what the user is typing.
+  const promptState = captureField(root.querySelector<HTMLTextAreaElement>('.prompt'));
+  const renameState = captureField(root.querySelector<HTMLInputElement>('.rename-input'));
+
   const current = selected();
   root.innerHTML = `
     <div class="tabbar">
@@ -156,14 +187,28 @@ function render(): void {
     </div>`;
   wire(current);
 
+  const prompt = root.querySelector<HTMLTextAreaElement>('.prompt');
+  if (prompt && promptState) {
+    prompt.value = promptState.value;
+    if (promptState.focused && !prompt.disabled) {
+      prompt.focus();
+      prompt.setSelectionRange(promptState.start, promptState.end);
+    }
+  }
+
   if (followBottom) {
     root.querySelector<HTMLElement>('.transcript')?.scrollTo(0, 1e9);
   }
   const renameInput = root.querySelector<HTMLInputElement>('.rename-input');
   if (renameInput) {
     renameInput.value = renameValue;
-    renameInput.focus();
-    renameInput.select();
+    // Keep focus while renaming; restore the caret instead of re-selecting
+    // all text on every re-render (select() would fight the user's typing).
+    if (!renameState || renameState.focused) {
+      renameInput.focus();
+      if (renameState?.focused) renameInput.setSelectionRange(renameState.start, renameState.end);
+      else renameInput.select();
+    }
   }
 }
 
@@ -185,19 +230,21 @@ function chatHtml(session: Snapshot | undefined): string {
       allArchived ? 'All sessions are archived.' : 'No sessions yet.'
     }</div>${allArchived ? '<div class="empty-hint">Use ≡ to reopen archived sessions</div>' : ''}<button class="btn primary" id="empty-new">Start a session</button></div>`;
   }
-  const blocks = session.transcript.map(blockHtml).join('');
+  const blocks = session.transcript.map(block => blockHtml(block, session.id)).join('');
   const error = session.error ? `<div class="block info error">${esc(session.error)}</div>` : '';
   return `<div class="transcript">${blocks}${error}</div>${permissionHtml(session)}${composerHtml(session)}`;
 }
 
-function blockHtml(block: Block): string {
+function blockHtml(block: Block, sessionKey: string): string {
   switch (block.kind) {
     case 'user':
       return `<div class="block user"><div class="who">You</div><div class="text">${esc(block.text)}</div></div>`;
     case 'agent':
       return `<div class="block agent"><div class="text">${esc(block.text)}</div></div>`;
-    case 'thought':
-      return `<details class="block thought"><summary>Thinking…</summary><div class="text">${esc(block.text)}</div></details>`;
+    case 'thought': {
+      const key = `${sessionKey}:${hash(block.text)}`;
+      return `<details class="block thought" data-thought="${esc(key)}"${openThoughts.has(key) ? ' open' : ''}><summary>Thinking…</summary><div class="text">${esc(block.text)}</div></details>`;
+    }
     case 'tool':
       return `<div class="block tool"><span class="kind">${esc(block.toolKind ?? 'tool')}</span><span class="tool-title">${esc(block.title)}</span>${block.status ? `<span class="tstatus ${esc(block.status)}">${esc(block.status)}</span>` : ''}</div>`;
     case 'plan':
@@ -316,6 +363,21 @@ function wire(session: Snapshot | undefined): void {
     detailsOpen = !detailsOpen;
     persist();
     render();
+  });
+
+  // Resume auto-follow when the user scrolls back to the bottom.
+  const transcript = root.querySelector<HTMLElement>('.transcript');
+  transcript?.addEventListener('scroll', () => {
+    followBottom = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 40;
+  });
+  // Remember which thought blocks the user expands across re-renders.
+  root.querySelectorAll<HTMLDetailsElement>('.transcript details[data-thought]').forEach(el => {
+    el.addEventListener('toggle', () => {
+      const key = el.dataset.thought;
+      if (!key) return;
+      if (el.open) openThoughts.add(key);
+      else openThoughts.delete(key);
+    });
   });
 
   const renameInput = root.querySelector<HTMLInputElement>('.rename-input');
